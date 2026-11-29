@@ -83,3 +83,37 @@ func TestProviderAllowed(t *testing.T) {
 		t.Fatal("xai should be excluded")
 	}
 }
+
+// TestProviderAllowedRejectsUnknownIdentity pins the fail-closed identity
+// rule: empty and unknown providers are rejected by every filter shape,
+// including an empty include list and an include list that literally names
+// "unknown".
+func TestProviderAllowedRejectsUnknownIdentity(t *testing.T) {
+	cases := []struct {
+		name     string
+		provider string
+		include  []string
+	}{
+		{"empty provider no include", "", nil},
+		{"empty provider include unknown", "", []string{"unknown"}},
+		{"unknown lower no include", "unknown", nil},
+		{"unknown mixed case no include", "UnKnOwN", nil},
+		{"unknown with spaces no include", "  unknown  ", nil},
+		{"unknown include match", "UNKNOWN", []string{"unknown"}},
+		{"unknown excluded", "unknown", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := Defaults()
+			cfg.IncludeProviders = tc.include
+			if ProviderAllowed(cfg, tc.provider) {
+				t.Fatalf("provider %q must never pass eligibility", tc.provider)
+			}
+		})
+	}
+	// a named custom provider is unaffected by the identity gate
+	cfg := Defaults()
+	if !ProviderAllowed(cfg, "my-custom-provider") {
+		t.Fatal("non-empty custom provider must keep passing eligibility")
+	}
+}

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+- **BREAKING**: 空 provider 与规范化后为 `unknown` 的 provider 一律跳过（`unknown_provider`），不再因 `include_providers` 为空或配置了 `other_proxy_url` 兜底而被写入 `proxy_url`
+- **BREAKING**: 嵌套/路径形 ID 条目不再自动平铺保存（`nested_auth_source`）——此前 `nested/credential.json` 会被 basename 转换后在 auth 根目录创建同名副本；目录穿越 ID 同样拒绝
+- **BREAKING**: 参与自动同步的条目必须具有可核实的文件来源元数据（`source=file` 且 backing path 非空，`invalid_auth_source`）；缺少元数据的旧宿主条目将跳过。`auth.get` 返回的索引/路径/名称与列表不一致时跳过（`source_mismatch`），返回名不安全时跳过（`unsafe_save_name`）；插件侧不再自动补 `.json` 扩展名或做 basename 转换
+- 安全拒绝全部计入 `skipped` 并输出稳定脱敏日志，不修改源 JSON、不创建新文件、不更新 `lastWritten` / `write_backoff` 状态；非空自定义 provider 具有安全根目录文件来源时，`proxy_by_type` / `other_proxy_url` / 旧链路行为不变
+- 升级观察: 正常根目录凭证每轮仍应出现 `bound` / `unchanged` 日志；若大量条目以 `invalid_auth_source` 跳过，说明宿主 `auth.list` 未返回来源元数据；嵌套凭证如需继续同步，需宿主提供原位相对路径保存能力（本版本不支持嵌套原位保存，也不会清理旧版本已写入的字段或文件）
+- 回滚边界: 直接回退到上一插件二进制即可恢复旧行为；回滚不会自动清除新版本已写入的 `proxy_url` 或已创建的文件，执行前请自行备份相关配置与 auth 文件
+
 ## 0.2.4
 
 - 修复: 热升级/重载后旧版本实例未停止, 新旧两个同步循环以不同配置互相覆写同一凭证的 `proxy_url`。新增单活实例租约: 每个实例启动时生成随机实例 ID 并记日志, 同步循环启动时写入租约文件 (`lease_file`, 默认 `plugins/data/cpa-resin-sticky-bind/instance.lease`, 相对 CPA 工作目录), 最新声明者为准; 发现租约被其他实例持有的旧实例记录 warn 并停止同步。租约文件不可读写时放行 (不影响同步)

@@ -9,7 +9,7 @@ import (
 
 func newRevertingBinder() (*Binder, *noopSaveHost) {
 	host := &noopSaveHost{mockHost{
-		entries: []HostAuthEntry{{ID: "id1", AuthIndex: "idx9", Name: "codex-c.json", Provider: "codex"}},
+		entries: []HostAuthEntry{fileEntry("idx9", "id1", "codex-c.json", "codex")},
 		files: map[string]json.RawMessage{
 			"idx9": json.RawMessage(`{"type":"codex","proxy_url":"socks5h://oldpool.old:tok@resin:2260"}`),
 		},

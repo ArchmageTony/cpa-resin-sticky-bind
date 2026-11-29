@@ -14,6 +14,14 @@ plugins:
       rebind_on_change: false
       include_providers: []
       exclude_providers: []
+      # Write eligibility: entries with an empty or "unknown" provider are
+      # never written, even when include_providers is empty or
+      # other_proxy_url is configured. Only verifiable root-level file
+      # entries (source=file, non-empty path, single-segment .json name)
+      # participate in auto sync. Skip reasons: unknown_provider,
+      # invalid_auth_source, nested_auth_source, unsafe_save_name,
+      # source_mismatch. CPA still lists and adopts generic JSON on its own;
+      # this plugin only refuses to write proxy_url into it.
       # Per-credential-type proxy entries (the management page writes here).
       # Entries containing {account} are sticky: the placeholder is replaced
       # per credential with the account from account_strategy. Entries

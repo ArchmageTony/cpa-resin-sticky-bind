@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -178,22 +179,45 @@ func (b *Binder) decide(cfg Config, legacyProxy ParsedProxy, legacyErr error, en
 	if entry.Disabled || strings.EqualFold(entry.Status, "disabled") {
 		return Decision{Action: ActionSkip, Reason: "disabled", AuthIndex: dec.AuthIndex, Name: dec.Name, Provider: dec.Provider}, nil
 	}
+	// identity gate: never read or write credentials without a verifiable
+	// provider identity, regardless of include lists or fallback proxies
+	if IsUnknownProvider(dec.Provider) {
+		return Decision{Action: ActionSkip, Reason: "unknown_provider", AuthIndex: dec.AuthIndex, Name: dec.Name, Provider: dec.Provider}, nil
+	}
 	if !ProviderAllowed(cfg, dec.Provider) {
 		return Decision{Action: ActionSkip, Reason: "provider_filtered", AuthIndex: dec.AuthIndex, Name: dec.Name, Provider: dec.Provider}, nil
+	}
+	// source gate: only entries the host can trace back to a root-level
+	// auth file are eligible; check everything before reading the JSON
+	if reason := authSourceIssue(entry); reason != "" {
+		return Decision{Action: ActionSkip, Reason: reason, AuthIndex: dec.AuthIndex, Name: dec.Name, Provider: dec.Provider}, nil
 	}
 
 	got, errGet := b.Host.GetAuth(dec.AuthIndex)
 	if errGet != nil {
 		return Decision{}, errGet
 	}
-	saveName := firstNonEmpty(strings.TrimSpace(got.Name), dec.Name)
-	if saveName == "" {
-		return Decision{Action: ActionSkip, Reason: "missing_filename", AuthIndex: dec.AuthIndex, Name: dec.Name, Provider: dec.Provider}, nil
+	// post-read consistency: the read result must still describe the entry
+	// that passed the pre-read gates, or the save target could drift away
+	// from the source we verified. Fail closed instead of repairing the
+	// target with a basename or appended extension.
+	gotPath := strings.TrimSpace(got.Path)
+	if strings.TrimSpace(got.AuthIndex) != dec.AuthIndex ||
+		gotPath == "" ||
+		filepath.Clean(gotPath) != filepath.Clean(strings.TrimSpace(entry.Path)) {
+		return Decision{Action: ActionSkip, Reason: "source_mismatch", AuthIndex: dec.AuthIndex, Name: dec.Name, Provider: dec.Provider}, nil
 	}
-	if !strings.HasSuffix(strings.ToLower(saveName), ".json") {
-		saveName = saveName + ".json"
+	gotName := strings.TrimSpace(got.Name)
+	if gotName == "" {
+		return Decision{Action: ActionSkip, Reason: "source_mismatch", AuthIndex: dec.AuthIndex, Name: dec.Name, Provider: dec.Provider}, nil
 	}
-	saveName = filepath.Base(saveName)
+	if !safeSaveName(gotName) {
+		return Decision{Action: ActionSkip, Reason: "unsafe_save_name", AuthIndex: dec.AuthIndex, Name: dec.Name, Provider: dec.Provider}, nil
+	}
+	if gotName != dec.Name {
+		return Decision{Action: ActionSkip, Reason: "source_mismatch", AuthIndex: dec.AuthIndex, Name: dec.Name, Provider: dec.Provider}, nil
+	}
+	saveName := gotName
 
 	meta, existingProxy, errMeta := parseAuthJSON(got.JSON)
 	if errMeta != nil {
@@ -318,6 +342,54 @@ write:
 		SaveJSON:  raw,
 		Redacted:  RedactProxyURL(proxyURL),
 	}, nil
+}
+
+// authSourceIssue reports the skip reason when a list entry is not a
+// verifiable root-level auth file. Empty return means the entry may proceed
+// to GetAuth. Checks run in a fixed order so every rejection has one stable
+// reason: missing/unusable source metadata, unsafe save name, nested or
+// path-traversing identity.
+func authSourceIssue(entry HostAuthEntry) string {
+	if strings.ToLower(strings.TrimSpace(entry.Source)) != "file" || strings.TrimSpace(entry.Path) == "" {
+		return "invalid_auth_source"
+	}
+	if !safeSaveName(entry.Name) {
+		return "unsafe_save_name"
+	}
+	if nestedAuthID(entry.ID) {
+		return "nested_auth_source"
+	}
+	return ""
+}
+
+// safeSaveName reports whether name is a plain single-segment .json basename
+// that can be handed to host.auth.save without any transformation. Absolute
+// paths, directory levels, traversal segments and non-JSON names are all
+// rejected; the caller skips instead of repairing the target.
+func safeSaveName(name string) bool {
+	n := strings.ReplaceAll(strings.TrimSpace(name), "\\", "/")
+	if n == "" || n == "." || n == ".." {
+		return false
+	}
+	if !strings.HasSuffix(strings.ToLower(n), ".json") {
+		return false
+	}
+	return n == path.Base(n)
+}
+
+// nestedAuthID reports whether an entry ID carries file-path shape that
+// would nest the credential below the auth root: any slash hierarchy, or a
+// degenerate traversal segment. IDs without path shape are left alone so
+// custom providers can keep using opaque identifiers.
+func nestedAuthID(id string) bool {
+	n := strings.ReplaceAll(strings.TrimSpace(id), "\\", "/")
+	if n == "" {
+		return false
+	}
+	if strings.Contains(n, "/") {
+		return true
+	}
+	return n == "." || n == ".."
 }
 
 // typedEntry is one normalized proxy_by_type / other_proxy_url entry.

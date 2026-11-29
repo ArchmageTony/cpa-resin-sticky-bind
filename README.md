@@ -5,7 +5,7 @@ CLIProxyAPI 原生插件: 为每份凭证绑定稳定的 Resin sticky 代理 Acc
 | 项 | 值 |
 |----|----|
 | 插件 ID | `cpa-resin-sticky-bind` |
-| 版本 | `0.2.4` |
+| 版本 | `0.3.0` |
 | 协议 | MIT |
 
 ## 行为
@@ -22,6 +22,19 @@ socks5h://<Platform>.<Account>:<token>@resin:2260
 5. 日志与页面中 token 始终脱敏
 6. 单活实例: 同步循环启动时写入租约文件 `lease_file` (默认 `plugins/data/cpa-resin-sticky-bind/instance.lease`), 热升级后旧实例发现租约易主即停止同步, 避免新旧实例互相覆写
 7. 外部回写保护 (`write_backoff`) 有上限: 连续退让 10 轮后重试一次, 并输出脱敏 warn
+
+## 自动同步写入资格
+
+同步器只处理**同时满足身份与来源条件**的凭证条目, 否则跳过并记录稳定原因, 不读取其 JSON 也不写入:
+
+1. **身份可核实**: provider 为空或规范化后为 `unknown` 的条目一律跳过 (`unknown_provider`), 即使 `include_providers` 为空或配置了 `other_proxy_url` 兜底也不会放行
+2. **来源可核实**: 条目必须来自宿主文件 (`source=file`) 且 backing path 非空 (`invalid_auth_source`); 缺少这些元数据的旧宿主条目会跳过
+3. **保存目标安全**: 条目名必须是单段 `.json` basename (`unsafe_save_name`); ID 中出现路径层级或目录穿越时跳过 (`nested_auth_source`), 不再自动平铺到 auth 根目录
+4. **读取前后一致**: `auth.get` 返回的索引、路径、名称与列表条目不一致时跳过 (`source_mismatch`), 不再自动补 `.json` 扩展名或做 basename 转换
+
+安全拒绝全部计入 `skipped` 并输出不含凭证内容与代理秘密的日志: 不修改源文件、不创建新文件, 也不更新绑定状态 (`lastWritten` / `write_backoff` 不变). 非空自定义 provider 只要具有安全的根目录文件来源, 仍按现有 `proxy_by_type` / `other_proxy_url` / 旧链路规则解析代理.
+
+注意: 本插件的写入保护与 CPA 对通用 JSON 的扫描纳管是两个独立边界 — CPA 仍会列出并纳管它发现的 JSON 文件, 本插件只是不再代写 `proxy_url`, 既不清理既有文件, 也无法阻止宿主纳管.
 
 ## 按凭证类型配置代理
 

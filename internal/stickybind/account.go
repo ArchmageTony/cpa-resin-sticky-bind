@@ -147,22 +147,35 @@ func shortHash(raw string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
+// NormalizeProvider trims and lowercases a provider identity so eligibility
+// checks compare one canonical form.
+func NormalizeProvider(provider string) string {
+	return strings.ToLower(strings.TrimSpace(provider))
+}
+
+// IsUnknownProvider reports whether the provider identity is empty or the
+// host's placeholder for credentials it could not classify. Such entries
+// never enter the write path: generic JSON the host tolerates must not be
+// adopted just because a fallback proxy is configured.
+func IsUnknownProvider(provider string) bool {
+	p := NormalizeProvider(provider)
+	return p == "" || p == "unknown"
+}
+
 // ProviderAllowed reports whether provider passes include/exclude filters.
+// Empty and unknown providers are always rejected: identity verification
+// happens before include/exclude matching and cannot be overridden by any
+// proxy configuration.
 func ProviderAllowed(cfg Config, provider string) bool {
 	cfg = cfg.Normalize()
-	provider = strings.TrimSpace(provider)
-	if provider == "" {
-		// empty provider still allowed unless include list is non-empty
-		if len(cfg.IncludeProviders) > 0 {
-			return false
-		}
-		return true
+	if IsUnknownProvider(provider) {
+		return false
 	}
-	lower := strings.ToLower(provider)
+	lower := NormalizeProvider(provider)
 	if len(cfg.IncludeProviders) > 0 {
 		ok := false
 		for _, item := range cfg.IncludeProviders {
-			if strings.ToLower(item) == lower {
+			if strings.ToLower(strings.TrimSpace(item)) == lower {
 				ok = true
 				break
 			}
@@ -172,7 +185,7 @@ func ProviderAllowed(cfg Config, provider string) bool {
 		}
 	}
 	for _, item := range cfg.ExcludeProviders {
-		if strings.ToLower(item) == lower {
+		if strings.ToLower(strings.TrimSpace(item)) == lower {
 			return false
 		}
 	}
