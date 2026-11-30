@@ -26,8 +26,3 @@ vendor/
 .env
 *.pem
 *.key
-
-# private / local markdown (keep public docs only)
-*.md
-!README.md
-!CHANGELOG.md
